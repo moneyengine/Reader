@@ -46,7 +46,9 @@ public static class MarkdownReading
     {
         preferences??=new();
         var doc=new FlowDocument{FontSize=size,Foreground=ink,PagePadding=new Thickness(0),LineHeight=LineHeight(size)};
+        int fragmentOffset=0;
         void AddText(InlineCollection target,string value,int start,bool programming=false,string? colorKey=null,string[]? syntax=null,int syntaxOffset=0){
+            start+=fragmentOffset;
             // Pipe-table literals may report the cell's leading whitespace as Span.Start.
             if(start>=0&&start<=text.Length&&(start+value.Length>text.Length||!text.AsSpan(start,value.Length).SequenceEqual(value.AsSpan()))){
                 var exact=text.IndexOf(value,start,StringComparison.Ordinal);if(exact>=0)start=exact;
@@ -85,6 +87,28 @@ public static class MarkdownReading
         }
         void Blocks(ContainerBlock source,BlockCollection target){
             foreach(var block in source){
+                if(block is ParagraphBlock paragraphBlock&&paragraphBlock.Span.Start>=0&&paragraphBlock.Span.End>=paragraphBlock.Span.Start){
+                    var raw=text.Substring(fragmentOffset+paragraphBlock.Span.Start,paragraphBlock.Span.Length);
+                    var lines=System.Text.RegularExpressions.Regex.Matches(raw,@"[^\r\n]+")
+                        .Select(match=>(Start:paragraphBlock.Span.Start+match.Index,Value:match.Value)).ToList();
+                    bool separated=false;
+                    for(int i=1;i+1<lines.Count;i++){
+                        var line=lines[i];
+                        if(!line.Value.Contains('|')||!lines[i+1].Value.Contains('-'))continue;
+                        var start=line.Start;var end=paragraphBlock.Span.End;
+                        if(start<0||end<start)continue;
+                        var remainder=Markdown.Parse(text.Substring(fragmentOffset+start,end-start+1),Pipeline);
+                        if(remainder.FirstOrDefault() is not Markdig.Extensions.Tables.Table)continue;
+                        // Reparse only a paragraph that contains a proven table. Source
+                        // offsets are shifted, never normalized or written back to text.
+                        var savedOffset=fragmentOffset;
+                        var prefix=Markdown.Parse(text.Substring(savedOffset+paragraphBlock.Span.Start,start-paragraphBlock.Span.Start),Pipeline);
+                        fragmentOffset=savedOffset+paragraphBlock.Span.Start;Blocks(prefix,target);
+                        fragmentOffset=savedOffset+start;Blocks(remainder,target);
+                        fragmentOffset=savedOffset;separated=true;break;
+                    }
+                    if(separated)continue;
+                }
                 if(block is Markdig.Extensions.Tables.Table table){
                     var rendered=new System.Windows.Documents.Table{CellSpacing=0,Margin=new Thickness(0,8,0,24)};
                     var rows=table.OfType<Markdig.Extensions.Tables.TableRow>().ToList();
@@ -94,8 +118,9 @@ public static class MarkdownReading
                     foreach(var row in rows){
                         var output=new System.Windows.Documents.TableRow();group.Rows.Add(output);int column=0;
                         foreach(var cell in row.OfType<Markdig.Extensions.Tables.TableCell>()){
-                            var outputCell=new System.Windows.Documents.TableCell{ColumnSpan=Math.Max(1,cell.ColumnSpan),Padding=new Thickness(8),BorderBrush=Brushes.Gray,BorderThickness=new Thickness(.5)};
-                            if(row.IsHeader){outputCell.FontWeight=FontWeights.Bold;outputCell.SetResourceReference(TextElement.BackgroundProperty,"GlassBrush");}
+                            var outputCell=new System.Windows.Documents.TableCell{ColumnSpan=Math.Max(1,cell.ColumnSpan),Padding=new Thickness(8,12,8,12),BorderThickness=new Thickness(0,0,0,row==rows[^1]?0:1)};
+                            outputCell.SetResourceReference(System.Windows.Documents.TableCell.BorderBrushProperty,"ReaderTableLineBrush");
+                            if(row.IsHeader)outputCell.FontWeight=FontWeights.Bold;
                             var definition=column<table.ColumnDefinitions.Count?table.ColumnDefinitions[column]:null;
                             outputCell.TextAlignment=definition?.Alignment switch{Markdig.Extensions.Tables.TableColumnAlign.Center=>TextAlignment.Center,Markdig.Extensions.Tables.TableColumnAlign.Right=>TextAlignment.Right,_=>TextAlignment.Left};
                             Blocks(cell,outputCell.Blocks);
@@ -104,6 +129,11 @@ public static class MarkdownReading
                         }
                     }
                     target.Add(rendered);
+                    var afterTable=Math.Min(text.Length,fragmentOffset+table.Span.End+1);
+                    while(afterTable<text.Length&&char.IsWhiteSpace(text[afterTable]))afterTable++;
+                    var readButton=new Button{Content="从这里开始朗读",ToolTip="从表格后的正文开始朗读",HorizontalAlignment=HorizontalAlignment.Left,MinHeight=26,Padding=new Thickness(8,3,8,3),Margin=new Thickness(0),FontSize=12,Focusable=false,IsEnabled=afterTable<text.Length};
+                    readButton.Click+=(_,e)=>{jump(afterTable);e.Handled=true;};
+                    target.Add(new BlockUIContainer(readButton){Margin=new Thickness(0,0,0,14)});
                 }else if(block is Markdig.Syntax.ListBlock list){
                     var rendered=new System.Windows.Documents.List{MarkerStyle=list.IsOrdered?TextMarkerStyle.Decimal:TextMarkerStyle.Disc,Margin=new Thickness(0,0,0,14),Padding=new Thickness(22,0,0,0)};
                     foreach(var child in list.OfType<ListItemBlock>()){
@@ -114,8 +144,7 @@ public static class MarkdownReading
                 }else if(block is QuoteBlock quote){var section=new Section{BorderBrush=Brushes.Gray,BorderThickness=new Thickness(3,0,0,0),Padding=new Thickness(12,0,0,0)};Blocks(quote,section.Blocks);target.Add(section);
                 }else if(block is CodeBlock code){
                     bool programming=code is not FencedCodeBlock{Info:{} fenceInfo}||!fenceInfo.Equals("text",StringComparison.OrdinalIgnoreCase);
-                    var frame=new Section{Margin=new Thickness(0,4,0,18),BorderThickness=new Thickness(1),Padding=new Thickness(16,12,16,14)};
-                    frame.SetResourceReference(TextElement.BackgroundProperty,"ReaderCodeBackgroundBrush");frame.SetResourceReference(Section.BorderBrushProperty,"ReaderCodeBorderBrush");
+                    var frame=new Section{Tag="code-surface",Margin=new Thickness(0,4,0,18),Padding=new Thickness(16,12,16,14),Background=ReadingCodeSurface.Create()};
                     var info=code is FencedCodeBlock fence&&!string.IsNullOrWhiteSpace(fence.Info)?fence.Info.Trim():"code";
                     var language=info.ToLowerInvariant() switch{"cpp" or "c++"=>"C++","cs" or "csharp" or "c#"=>"C#","js"=>"JavaScript","py"=>"Python",_=>info.ToUpperInvariant()};
                     var status=programming&&preferences.SkipCode?"已跳过代码块朗读":programming?"参与朗读":"流程文本 · 正常朗读";

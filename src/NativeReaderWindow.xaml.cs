@@ -24,6 +24,11 @@ public partial class NativeReaderWindow : Window
     readonly DispatcherTimer scrollResumeTimer=new(){Interval=TimeSpan.FromSeconds(2)};
     ReadingDocument? readingDocument;
     bool updatingReadingDocument;
+    bool codeSurfaceUpdateQueued,updatingCodeSurface;
+    bool focusApplied;
+    int focusedSentenceStart=-1,focusedSentenceEnd=-1,focusedWordStart=-1,focusedWordEnd=-1;
+    ReadingPreferences? renderedPreferences;
+    string? renderedText;
     string? pendingReadingText;
     bool pasteAtReadingSelection;
     long lastWheel;
@@ -79,6 +84,7 @@ public partial class NativeReaderWindow : Window
         SetupPages();
         ApplyStitchLayout();
         ApplyExportedStitchLayout();
+        TrackReaderViewport();
         SetupReadingInteraction();
         Voice.SearchChanged+=q=>{if(VoiceSearch.Text!=q)VoiceSearch.Text=q;};
         var firstLaunch=!ReaderState.HasSavedState(statePath);
@@ -95,6 +101,7 @@ public partial class NativeReaderWindow : Window
         Editor.Text=state.Text;Rate.Value=state.Tuning.Rate;Pitch.Value=state.Tuning.Pitch;Volume.Value=state.Tuning.Volume;
         Editor.FontSize=state.FontSize;Engine.SelectedIndex=0;OcrEngineChoice.SelectedIndex=0;
         GlassWindow.Attach(this,()=> (state.Dark,state.ReducedTransparency));
+        InstallReaderHitTest();
         SizeChanged+=(_,_)=>AdaptPanels();
         StateChanged+=(_,_)=>{WindowFrame.Margin=WindowState==WindowState.Maximized?new Thickness(7):new Thickness(0);if(WindowState!=WindowState.Minimized)trayRestoreState=WindowState;};
         RestoreHistoryImage();
@@ -224,6 +231,7 @@ public partial class NativeReaderWindow : Window
     }
     void RenderText()
     {
+        focusApplied=false;
         FlushReadingEdit();
         spokenText=Editor.Text;highlight=-1;highlightEnd=-1;wordHighlight=-1;wordHighlightEnd=-1;runs.Clear();
         var doc=MarkdownReading.Render(spokenText,Editor.FontSize,(Brush)FindResource("InkBrush"),async index=>{if(ocrBusy)return;CancelRead();await Begin(index);},runs,state.ReadingPreferences,OpenReadingLink,CopyReadingCode);
@@ -231,6 +239,7 @@ public partial class NativeReaderWindow : Window
         updatingReadingDocument=true;
         try{ReadingView.Document=doc;readingDocument=new ReadingDocument(doc,spokenText,runs);}
         finally{updatingReadingDocument=false;}
+        renderedText=spokenText;renderedPreferences=state.ReadingPreferences;
         ReadingView.Visibility=Visibility.Visible;Editor.Visibility=Visibility.Collapsed;EditButton.Visibility=Visibility.Collapsed;UpdateTextCount();
     }
     void OpenReadingLink(Uri uri)
@@ -271,12 +280,15 @@ public partial class NativeReaderWindow : Window
     }
     void ReadingMouseWheel(object sender,MouseWheelEventArgs e)
     {
-        if(reading is null||ocrBusy)return;
-        lastWheel=Environment.TickCount64;scrollResumeTimer.Stop();scrollResumeTimer.Start();
-        // Leave the event unhandled so the native text scroller processes the wheel.
+        if(ocrBusy)return;
+        if(reading is not null){lastWheel=Environment.TickCount64;scrollResumeTimer.Stop();scrollResumeTimer.Start();}
+        ReadingView.ScrollToVerticalOffset(Math.Clamp(ReadingView.VerticalOffset-e.Delta/120.0*Editor.FontSize*3,0,Math.Max(0,ReadingView.ExtentHeight-ReadingView.ViewportHeight)));
+        e.Handled=true;
     }
     void SetupReadingInteraction()
     {
+        ReadingView.LayoutUpdated+=(_,_)=>QueueCodeSurfaceUpdate();
+        Closed+=(_,_)=>codeSurfaceUpdateQueued=false;
         ReadingView.Resources[SystemParameters.VerticalScrollBarWidthKey]=10.0;
         EventHandler? styleScrollbars=null;
         styleScrollbars=(_,_)=>{
@@ -306,6 +318,21 @@ public partial class NativeReaderWindow : Window
         }
         Editor.PreviewMouseRightButtonDown+=(_,e)=>{var index=Editor.GetCharacterIndexFromPoint(e.GetPosition(Editor),true);contextPosition=Math.Max(0,index);};
         ReadingView.CommandBindings.Add(new CommandBinding(ApplicationCommands.Paste,Paste,(_,e)=>{e.CanExecute=!ocrBusy;e.Handled=true;}));
+    }
+    void QueueCodeSurfaceUpdate()
+    {
+        if(codeSurfaceUpdateQueued||updatingCodeSurface||!ReadingView.IsVisible)return;
+        codeSurfaceUpdateQueued=true;
+        Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle,(Action)(()=>{
+            if(!codeSurfaceUpdateQueued)return;
+            codeSurfaceUpdateQueued=false;
+            if(!ReadingView.IsVisible)return;
+            updatingCodeSurface=true;
+            try{
+                var width=ReadingView.ViewportWidth;
+                ReadingCodeSurface.Update(ReadingView.Document,width>0?width:ReadingView.ActualWidth);
+            }finally{updatingCodeSurface=false;}
+        }));
     }
     void ReadingRightClick(object sender,MouseButtonEventArgs e)
     {
@@ -338,7 +365,15 @@ public partial class NativeReaderWindow : Window
         var ink=(Brush)FindResource("InkBrush");
         var quietInks=new Dictionary<Brush,Brush>();
         Brush Quiet(Brush color){if(quietInks.TryGetValue(color,out var faded))return faded;faded=color.Clone();faded.Opacity=.35;faded.Freeze();quietInks.Add(color,faded);return faded;}
-        for(int i=0;i<runs.Count;i++){
+        IEnumerable<int> affected=Enumerable.Range(0,runs.Count);
+        if(active&&focusApplied){
+            var changed=new HashSet<int>();
+            void Add(int start,int end){for(int i=Math.Max(0,start);i<=end&&i<runs.Count;i++)changed.Add(i);}
+            if(state.ReadingPreferences.FocusSentences&&(focusedSentenceStart!=highlight||focusedSentenceEnd!=highlightEnd)){Add(focusedSentenceStart,focusedSentenceEnd);Add(highlight,highlightEnd);}
+            Add(focusedWordStart,focusedWordEnd);Add(wordHighlight,wordHighlightEnd);
+            affected=changed;
+        }
+        foreach(int i in affected){
             var programming=runs[i].Run.Tag as string=="programming";
             var baseInk=MarkdownReading.BaseInk(runs[i].Run,ink);
             if(programming&&state.ReadingPreferences.SkipCode){runs[i].Run.Foreground=baseInk;runs[i].Run.Background=Brushes.Transparent;continue;}
@@ -349,6 +384,7 @@ public partial class NativeReaderWindow : Window
                 runs[i].Run.Foreground=(Brush)FindResource("PrimaryTextBrush");
             }
         }
+        focusApplied=active;focusedSentenceStart=highlight;focusedSentenceEnd=highlightEnd;focusedWordStart=wordHighlight;focusedWordEnd=wordHighlightEnd;
         }finally{updatingReadingDocument=false;}
     }
     async void Play(object? sender,RoutedEventArgs e)
@@ -367,7 +403,9 @@ public partial class NativeReaderWindow : Window
         start=Math.Clamp(start,0,Math.Max(0,text.Length-1));
         if(!SpeechText.HasWords(speechText[start..])){Status.Text="没有需要朗读的文字，已跳过网址、符号和表情。";return;}
         var tuning=Tuning;
-        CancelRead();RenderText();ReportPosition(start,1);state.SuppressCurrentHistory=false;SaveState();
+        CancelRead();
+        if(renderedText!=text||renderedPreferences!=state.ReadingPreferences||runs.Count==0)RenderText();
+        ReportPosition(start,1);state.SuppressCurrentHistory=false;SaveState();
         var cts=new CancellationTokenSource();reading=cts;paused=false;activeTuning=tuning;SetBusy(true);
         Playback? cloudPlayer=null;
         try{
@@ -390,7 +428,8 @@ public partial class NativeReaderWindow : Window
                             await Task.WhenAny(prepared,Task.Delay(250,cts.Token));
                         }
                         var audio=await prepared;prepared=null;cts.Token.ThrowIfCancellationRequested();
-                        var pcm=EdgeTtsClient.DecodeMp3(audio.Mp3);
+                        var pcm=await Task.Run(()=>EdgeTtsClient.DecodeMp3(audio.Mp3),cts.Token);
+                        cts.Token.ThrowIfCancellationRequested();
                         ReaderDiagnostics.Write($"edge segment={i+1} generationReady pcmBytes={pcm.Length} marks={audio.Marks.Count}");
                         cloudPlayer=new Playback{Volume=(float)Volume.Value};player=cloudPlayer;if(paused)cloudPlayer.Pause();
                     await cloudPlayer.Add(pcm,cts.Token);ReportPosition(offset,1);
@@ -400,10 +439,13 @@ public partial class NativeReaderWindow : Window
                         Status.Text=$"Edge 自然语音 · 第 {i+1} 段 · {(audio.Marks.Count>0?"文字同步朗读":"段落进度")}";
                         int mark=0;var drain=cloudPlayer.Drain(cts.Token);
                         while(!drain.IsCompleted){
-                            while(!paused&&mark<audio.Marks.Count&&audio.Marks[mark].Seconds<=cloudPlayer.PositionSeconds){var cue=audio.Marks[mark++];if(reading==cts)ReportPosition(offset+cue.Start,cue.Length);}
+                            SpeechMark? latest=null;
+                            var seconds=cloudPlayer.PositionSeconds;
+                            while(!paused&&mark<audio.Marks.Count&&audio.Marks[mark].Seconds<=seconds)latest=audio.Marks[mark++];
+                            if(latest is {} cue&&reading==cts)ReportPosition(offset+cue.Start,cue.Length);
                             await Task.Delay(30,cts.Token);
                         }
-                        await drain;ReaderDiagnostics.Write($"edge segment={i+1} playbackDrained");cloudPlayer.Dispose();cloudPlayer=null;player=null;offset+=chunk.Length;
+                        await drain;ReaderDiagnostics.Write($"edge segment={i+1} playbackDrained");cloudPlayer.Dispose();if(ReferenceEquals(player,cloudPlayer))player=null;cloudPlayer=null;offset+=chunk.Length;
                     }
                 }finally{generation.Cancel();if(prepared is not null){try{await prepared;}catch{ /* Observe a canceled/failed prefetch; original operation owns error reporting. */ }}}
             if(reading==cts){ReportPosition(text.Length,0);Status.Text="朗读完成";position=0;}
@@ -444,9 +486,14 @@ public partial class NativeReaderWindow : Window
             }
             var text=data.GetData(DataFormats.UnicodeText,true) as string??data.GetData(DataFormats.Text,true) as string;
             if(text is not null){
-                FlushReadingEdit();CancelRead();
-                if((pasteAtReadingSelection||ReadingView.IsKeyboardFocusWithin)&&readingDocument is not null){
-                    var range=readingDocument.SourceRange(ReadingView.Document,ReadingView.Selection.Start,ReadingView.Selection.End,Editor.Text.Length);
+                FlushReadingEdit();
+                var atSelection=(pasteAtReadingSelection||ReadingView.IsKeyboardFocusWithin)&&readingDocument is not null;
+                var replaceAll=!atSelection||ReadingView.Selection.Start.CompareTo(ReadingView.Document.ContentStart)<=0&&ReadingView.Selection.End.CompareTo(ReadingView.Document.ContentEnd)>=0;
+                var range=replaceAll?(Start:0,End:Editor.Text.Length):readingDocument!.SourceRange(ReadingView.Document,ReadingView.Selection.Start,ReadingView.Selection.End,Editor.Text.Length);
+                if(replaceAll){runs.Clear();highlight=highlightEnd=wordHighlight=wordHighlightEnd=-1;focusApplied=false;}
+                CancelRead();
+                if(replaceAll){Editor.Text=text;}
+                else if(atSelection&&readingDocument is not null){
                     Editor.Text=Editor.Text[..range.Start]+text+Editor.Text[range.End..];
                 }else{NewDocument("粘贴文本");Editor.Text=text;}
                 RenderText();SaveState();return;
@@ -487,12 +534,13 @@ public partial class NativeReaderWindow : Window
     void MaximizeWindow(object sender,RoutedEventArgs e){if(WindowState==WindowState.Maximized)SystemCommands.RestoreWindow(this);else SystemCommands.MaximizeWindow(this);}
     void CloseWindow(object sender,RoutedEventArgs e)=>Close();
     void OpenMore(object sender,RoutedEventArgs e){if(sender is Button {ContextMenu: {} menu} button){menu.PlacementTarget=button;menu.IsOpen=true;}}
-    void BackToReading(object sender,RoutedEventArgs e){pageHost.Content=null;pageHost.Visibility=Visibility.Collapsed;readerPage.Visibility=Visibility.Visible;SelectNavigation("reader");Activate();}
+    void BackToReading(object sender,RoutedEventArgs e){pageHost.Content=null;pageHost.Visibility=Visibility.Collapsed;readerPage.Visibility=Visibility.Visible;SelectNavigation("reader");LayoutStitchFooter();Activate();}
     void ShowPage(FrameworkElement page)
     {
         if(compact)Compact(this,new());
         Unparent(page);
         pageHost.Content=page;pageHost.Visibility=Visibility.Visible;readerPage.Visibility=Visibility.Collapsed;
+        LayoutStitchFooter();
     }
     void SetupPages()
     {
@@ -573,19 +621,19 @@ public partial class NativeReaderWindow : Window
         RailColumn.Width=new GridLength(0);TuningPanel.Visibility=!compact&&tuningExpanded?Visibility.Visible:Visibility.Collapsed;
         RestartButton.Visibility=compact?Visibility.Collapsed:Visibility.Visible;
         CompactVoice.Visibility=ExpandButton.Visibility=compact?Visibility.Visible:Visibility.Collapsed;
-        MinWidth=compact?490:820;MinHeight=compact?125:600;
+        MinWidth=compact?490:820;MinHeight=compact?125:320;
         if(compact){Width=540;Height=136;Top=Math.Max(SystemParameters.WorkArea.Top,Math.Min(Top,SystemParameters.WorkArea.Bottom-Height));Left=Math.Max(SystemParameters.WorkArea.Left,Math.Min(Left,SystemParameters.WorkArea.Right-Width));}
         else{Width=normalWidth;Height=normalHeight;Left=normalLeft;Top=normalTop;WindowState=normalState;}
         PlayerLayout.ColumnDefinitions[0].Width=new GridLength(compact?0:1,compact?GridUnitType.Pixel:GridUnitType.Star);
         PlayerLayout.ColumnDefinitions[1].Width=compact?new GridLength(1,GridUnitType.Star):GridLength.Auto;
         PlaybackControls.HorizontalAlignment=compact?HorizontalAlignment.Center:HorizontalAlignment.Right;
         MaximizeCaptionButton.IsEnabled=!compact;
-        Topmost=compact||pinned;AdaptPanels();
+        Topmost=compact||pinned;LayoutStitchFooter();AdaptPanels();
     }
     void AdaptPanels()
     {
         if(OriginalPanel is null)return;
-        bool show=originalRequested&&!compact;
+        bool show=originalRequested&&!compact&&!MinimalReadingChrome;
         if(ActualWidth<1060&&DictionaryPanel.Visibility==Visibility.Visible)show=false;
         OriginalColumn.Width=new GridLength(show?(ActualWidth>=1120?340:Math.Clamp(ActualWidth*.27,220,310)):0);
         OriginalPanel.Visibility=show?Visibility.Visible:Visibility.Collapsed;

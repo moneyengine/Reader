@@ -12,6 +12,7 @@ internal static class Program
     static async Task Run(string[] args)
     {
 
+if (args.Contains("--check-small-window")) { try { await SmallWindowChecks.Run(); } catch(Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode=1; } return; }
 if (args.Contains("--check-reading-typography")) { try { await ReadingTypographyChecks.Run(); } catch(Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode=1; } return; }
 if (args.Contains("--check-markdown-replacement")) { try { await MarkdownReplacementChecks.Run(); } catch(Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode=1; } return; }
 if (args.Contains("--check-slim-reader")) { try { await SlimReaderChecks.Run(); } catch(Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode=1; } return; }

@@ -34,7 +34,7 @@ $latest = $versions[0]
 Write-Output "Keeping: $($latest.FullName)"
 
 # An unreadable process path must not allow deletion of a potentially running build.
-$running = @(Get-Process -Name LightReader -ErrorAction SilentlyContinue)
+$running = @(Get-Process -Name LightReader -ErrorAction SilentlyContinue | Where-Object { -not $_.HasExited })
 foreach ($process in $running) {
     if (-not $process.Path) { throw "Cannot inspect LightReader process $($process.Id); cleanup aborted." }
 }

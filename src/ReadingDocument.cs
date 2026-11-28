@@ -65,6 +65,7 @@ public sealed class ReadingDocument
     }
     public (int Start,int End) SourceRange(FlowDocument document,TextPointer start,TextPointer end,int sourceLength)
     {
+        if(start.CompareTo(document.ContentStart)<=0&&end.CompareTo(document.ContentEnd)>=0)return (0,sourceLength);
         int low=SourcePosition(document,start),high=SourcePosition(document,end);
         if(start.CompareTo(end)!=0){
             var runs=Runs(document.Blocks).ToList();

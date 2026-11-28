@@ -8,8 +8,8 @@ namespace LightReader;
 public static class StitchAssets
 {
     static readonly Uri Root=new("pack://application:,,,/LightReader;component/");
-    public static FontFamily Body {get;}=new(Root,"./Assets/Fonts/#Source Sans 3");
-    public static FontFamily Heading {get;}=new(Root,"./Assets/Fonts/#Plus Jakarta Sans");
+    public static FontFamily Body {get;}=new(Root,"./Assets/Fonts/#Source Sans 3, Microsoft YaHei");
+    public static FontFamily Heading {get;}=new(Root,"./Assets/Fonts/#Source Sans 3, Microsoft YaHei");
     public static FontFamily Code {get;}=new("Cascadia Mono, Consolas, Microsoft YaHei UI");
     public static FontFamily Symbols {get;}=new(Root,"./Assets/Fonts/#Material Symbols Outlined");
     static readonly Dictionary<string,int> Glyphs=LoadGlyphs();

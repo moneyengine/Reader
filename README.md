@@ -14,7 +14,10 @@ Windows 10/11 x64 原生 WPF 朗读工具。发布版无需浏览器或另装 .N
 - 右键文本位置，选择“从这里开始朗读”。左键用于定位和选中文字，不触发朗读。
 - 阅读页面右键“粘贴”或 Ctrl+V 支持文字、Markdown 和图片。文字插入光标位置或替换选中内容；Markdown 粘贴后自动排版。剪贴板同时有图片和文字时优先识别图片。
 - 支持 Markdown 标题、强调、列表、引用、链接、代码和表格。表格按行列显示，支持列对齐和单元格换行，文字与原文朗读位置保持对应。
+- 每张表格下方提供“从这里开始朗读”按钮，跳过表格，从表格后的正文开始播放；表格位于文末时按钮禁用。正文顶部不再展示原图来源提示，原图仍可在对照面板查看。
+- 播放中全选粘贴会先取消当前朗读，再覆盖正文；语音高亮按设备播放位置更新，只重绘变化的字词，避免长文积压更新。
 - 正文和列表采用紧凑排版；行内代码使用等宽字体与灰底，代码块支持浅色/深色语法高亮和复制。HTTP、HTTPS、邮件链接可打开；缺少文件引用信息时不补造行号。
+- 普通中文使用微软雅黑，英文使用随程序打包的 Source Sans 3；标题使用同样的中英文字体组合。代码继续使用等宽字体。
 - 编程语言代码块默认跳过朗读；`text` fenced 流程文本正常朗读。过滤规则可在偏好设置和原图对照面板调整。
 - 朗读中滚轮正常滚动页面。停止操作滚轮 2 秒后，页面自动回到最新朗读位置；停止播放会取消自动返回。
 
@@ -36,6 +39,12 @@ OCR 只使用 Windows 本机文字识别组件，图片不上传。支持屏幕�
 
 支持置顶、悬浮播放器、最小化到系统通知区和原生窗口拖动。关闭主窗口或托盘退出会结束程序。
 
+窗口高度低于 600 DIP 时，阅读页面隐藏顶部品牌导航、工具栏和正文信息条，减少正文留白并暂时收起原图面板。底部播放器和窗口控制保留；放大后自动恢复。偏好设置页面仍保留返回阅读的导航。
+
+布局按 Windows 实际客户区尺寸计算，不使用可能被最小高度约束放大的 WPF 窗口尺寸。底部播放栏完整保留，正文优先收缩；适配窗口缩放、系统 DPI、最大化和悬浮模式切换。
+
+阅读主窗口使用坐标式原生命中测试处理拖动、边缘缩放和按钮区域，不再使用 WindowChrome 对 FlowDocument 进行同步命中测试，避免鼠标消息在正文排版过程中重入文本格式化引擎。
+
 ## 开发与验证
 
 需要 .NET 9 SDK。发布统一运行 `tools/Publish.ps1`，固定覆盖 `release/LightReader-win-x64`。脚本会停止从该目录运行的程序，发布成功后清理旧构建输出并更新启动入口，不提交或推送代码。
@@ -46,6 +55,7 @@ dotnet run --project tests
 dotnet run --project tests -- --check-markdown
 dotnet run --project tests -- --check-markdown-replacement
 dotnet run --project tests -- --check-reading-typography
+dotnet run --project tests -- --check-small-window
 dotnet run --project tests -- --check-speech-filter
 dotnet run --project tests -- --check-local-ocr
 dotnet run --project tests -- --check-slim-reader

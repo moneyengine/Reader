@@ -11,6 +11,10 @@ public partial class NativeReaderWindow
     readonly Dictionary<string,CheckBox> inspectorRules=new();
     bool updatingInspectorRules;
     readonly Grid stitchInputToolbar=new();
+    FrameworkElement readerBrand=null!,readerNavigation=null!;
+    Border readerMetadata=null!;
+    Grid readerTextGrid=null!;
+    bool MinimalReadingChrome=>!compact&&(WindowFrame.Height>0&&!double.IsNaN(WindowFrame.Height)?WindowFrame.Height:ActualHeight)<600;
     readonly TextBlock stitchFontIndicator=new(){FontSize=11,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(4,0,4,0)};
     StackPanel stitchModeControls=null!;
     Button stitchReadMode=null!;
@@ -38,6 +42,7 @@ public partial class NativeReaderWindow
         shell.RowDefinitions[0].Height=new GridLength(40);shell.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
         WindowFrame.Padding=new Thickness(0);WindowFrame.BorderThickness=new Thickness(1);WindowFrame.CornerRadius=new CornerRadius(8);
         var mark=titlePanel.Children.OfType<StackPanel>().Last();titlePanel.Children.Remove(mark);titlePanel.Children.Insert(0,mark);DockPanel.SetDock(mark,Dock.Left);
+        readerBrand=mark;
         MainMenuButton.Visibility=Visibility.Collapsed;
         var oldMark=mark.Children.OfType<Image>().FirstOrDefault();if(oldMark is not null)mark.Children.Remove(oldMark);
         var brandIcon=StitchAssets.Icon("record_voice_over",15);brandIcon.Foreground=Brushes.White;
@@ -47,6 +52,7 @@ public partial class NativeReaderWindow
         Unparent(HistoryNavButton);HistoryNavButton.Visibility=Visibility.Collapsed;
         foreach(var b in new[]{ReadNavButton,settingsNav}){if(b is null)continue;Unparent(b);b.Height=24;b.MinHeight=24;b.Width=80;b.Margin=new Thickness(2,0,2,0);b.Padding=new Thickness(6,2,6,2);b.Content=b==ReadNavButton?"朗读阅读":"偏好设置";WindowChrome.SetIsHitTestVisibleInChrome(b,true);navigation.Children.Add(b);}
         var navFrame=new Border{Child=navigation,CornerRadius=new CornerRadius(4),Padding=new Thickness(2),VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Left};navFrame.SetResourceReference(Border.BackgroundProperty,"GlassBrush");titlePanel.Children.Add(navFrame);WindowChrome.SetIsHitTestVisibleInChrome(navigation,true);WindowChrome.SetIsHitTestVisibleInChrome(navFrame,true);
+        readerNavigation=navFrame;
         Unparent(PinButton);Unparent(CompactButton);var captions=titlePanel.Children.OfType<StackPanel>().First(x=>x!=mark);
         captions.Children.Insert(0,CompactButton);captions.Children.Insert(0,PinButton);CompactButton.Content="\uE8A7";CompactButton.FontFamily=new FontFamily("Segoe MDL2 Assets");CompactButton.Width=34;CompactButton.Padding=new Thickness(0);CompactButton.Style=(Style)FindResource("QuietButton");
         StitchAssets.SetIcon(CompactButton,"picture_in_picture_alt");StitchAssets.SetIcon(PinButton,"push_pin");
@@ -77,8 +83,10 @@ public partial class NativeReaderWindow
         var textBorder=(Border)ReadingArea.Children[0];var textGrid=(Grid)textBorder.Child;var heading=textGrid.Children.OfType<DockPanel>().First();textGrid.Children.Remove(heading);
         Unparent(TextCount);TextCount.FontSize=11;TextCount.VerticalAlignment=VerticalAlignment.Center;
         Unparent(SourceLabel);SourceLabel.Margin=new Thickness(0);SourceLabel.FontSize=11;
+        SourceLabel.Visibility=Visibility.Collapsed;
         var metadata=new DockPanel();DockPanel.SetDock(TextCount,Dock.Right);metadata.Children.Add(TextCount);metadata.Children.Add(SourceLabel);
         var metadataFrame=new Border{Child=metadata,Padding=new Thickness(8,6,8,6),CornerRadius=new CornerRadius(4),Margin=new Thickness(0,0,0,24)};metadataFrame.SetResourceReference(Border.BackgroundProperty,"GlassBrush");textGrid.Children.Add(metadataFrame);
+        readerMetadata=metadataFrame;readerTextGrid=textGrid;
         textGrid.Margin=new Thickness(48,32,48,32);
         textBorder.BorderThickness=new Thickness(0);textBorder.CornerRadius=new CornerRadius(8);textBorder.MaxWidth=820;textBorder.HorizontalAlignment=HorizontalAlignment.Center;ReadingArea.Margin=new Thickness(16,20,16,12);ReadingArea.HorizontalAlignment=HorizontalAlignment.Center;
         if(!SystemParameters.HighContrast)textBorder.Effect=new System.Windows.Media.Effects.DropShadowEffect{Color=Color.FromRgb(11,28,48),Opacity=.04,BlurRadius=12,ShadowDepth=2,Direction=270};
@@ -116,13 +124,21 @@ public partial class NativeReaderWindow
     void RefreshStitchRates(){foreach(var item in stitchRateButtons)item.Value.SetResourceReference(Control.BackgroundProperty,Math.Abs(item.Key-Rate.Value)<.001?"CardBrush":"LensBrush");if(stitchFooter.ColumnDefinitions.Count==3)LayoutStitchFooter();}
     void RefreshInspectorRules(){updatingInspectorRules=true;try{foreach(var item in inspectorRules)item.Value.IsChecked=state.ReadingPreferences.Enabled(item.Key);}finally{updatingInspectorRules=false;}UpdateInspectorSummary();}
     void LayoutStitchFooter(){
+        var minimal=MinimalReadingChrome;
+        Header.Visibility=compact||minimal?Visibility.Collapsed:Visibility.Visible;
+        readerMetadata.Visibility=minimal?Visibility.Collapsed:Visibility.Visible;
+        readerBrand.Visibility=minimal?Visibility.Collapsed:Visibility.Visible;
+        readerNavigation.Visibility=minimal&&pageHost.Visibility!=Visibility.Visible?Visibility.Collapsed:Visibility.Visible;
+        readerTextGrid.Margin=minimal?new Thickness(24,12,24,12):new Thickness(48,32,48,32);
+        ReadingArea.Margin=minimal?new Thickness(16,8,16,8):new Thickness(16,20,16,12);
         ReadingArea.Width=Math.Max(0,Math.Min(1440,readerPage.ActualWidth>0?readerPage.ActualWidth:ActualWidth)-32);
-        bool toolbarWrap=ActualWidth<1150;
+        var viewportWidth=WindowFrame.Width>0&&!double.IsNaN(WindowFrame.Width)?WindowFrame.Width:ActualWidth;
+        bool toolbarWrap=viewportWidth<1150;
         if(stitchModeControls is not null){Grid.SetRow(stitchModeControls,toolbarWrap?1:0);Grid.SetColumn(stitchModeControls,toolbarWrap?0:1);Grid.SetColumnSpan(stitchModeControls,toolbarWrap?2:1);stitchModeControls.HorizontalAlignment=toolbarWrap?HorizontalAlignment.Left:HorizontalAlignment.Right;}
-        bool narrow=ActualWidth<1120||compact;
+        bool narrow=viewportWidth<1120||compact;
         stitchFooter.ColumnDefinitions[0].Width=new GridLength(compact?0:narrow?180:250);
         stitchFooter.ColumnDefinitions[2].Width=new GridLength(compact?0:narrow?140:280);
-        if(stitchFooter.Children.Count>1&&stitchFooter.Children[1] is FrameworkElement center)center.Width=Math.Max(0,Math.Min(680,(stitchFooter.ActualWidth>0?stitchFooter.ActualWidth:ActualWidth-20)-stitchFooter.ColumnDefinitions[0].Width.Value-stitchFooter.ColumnDefinitions[2].Width.Value));
+        if(stitchFooter.Children.Count>1&&stitchFooter.Children[1] is FrameworkElement center)center.Width=Math.Max(0,Math.Min(680,viewportWidth-22-stitchFooter.ColumnDefinitions[0].Width.Value-stitchFooter.ColumnDefinitions[2].Width.Value));
         if(stitchFooter.Children.Count>2){
             stitchFooter.Children[0].Visibility=stitchFooter.Children[2].Visibility=compact?Visibility.Collapsed:Visibility.Visible;
             if(stitchFooter.Children[2] is StackPanel right&&right.Children[0] is Panel rates)rates.Visibility=narrow||customRateItem is not null?Visibility.Collapsed:Visibility.Visible;

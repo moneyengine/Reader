@@ -102,6 +102,7 @@ public static class GlassWindow
         Brush("ReaderInlineCodeBrush",dark?"#383838":"#EDEDED");
         Brush("ReaderCodeBackgroundBrush",dark?"#2C2C2C":"#F4F4F4");
         Brush("ReaderCodeBorderBrush",dark?"#414141":"#E4E4E4");
+        Brush("ReaderTableLineBrush",dark?"#3C3C3C":"#ECECEC");
         Brush("ReaderCodeInkBrush",dark?"#E8E8E8":"#252525");
         Brush("ReaderLinkBrush",dark?"#8EC6FF":"#006BD6");
         Brush("ReaderKeywordBrush",dark?"#F092C5":"#A82476");
@@ -112,6 +113,7 @@ public static class GlassWindow
         if(SystemParameters.HighContrast){
             window.Resources["ReaderInlineCodeBrush"]=window.Resources["ReaderCodeBackgroundBrush"]=SystemColors.WindowBrush;
             window.Resources["ReaderCodeBorderBrush"]=SystemColors.WindowTextBrush;
+            window.Resources["ReaderTableLineBrush"]=SystemColors.WindowTextBrush;
             foreach(var key in new[]{"ReaderCodeInkBrush","ReaderKeywordBrush","ReaderTypeBrush","ReaderStringBrush","ReaderNumberBrush","ReaderCommentBrush"})window.Resources[key]=SystemColors.WindowTextBrush;
             window.Resources["ReaderLinkBrush"]=SystemColors.HotTrackBrush;
         }

@@ -59,14 +59,14 @@ static class ReadingInteractionChecks
                     Call("ReportPosition",0,1);await Task.Delay(50);
                     var wheel=new MouseWheelEventArgs(Mouse.PrimaryDevice,Environment.TickCount,-120){RoutedEvent=UIElement.PreviewMouseWheelEvent};view.RaiseEvent(wheel);
                     view.ScrollToVerticalOffset(700);await Task.Delay(80);var manual=view.VerticalOffset;
-                    if(manual<100||wheel.Handled)throw new Exception("Native wheel scrolling blocked");
+                    if(manual<100||!wheel.Handled)throw new Exception("Explicit reading wheel scrolling missing");
                     Call("ReportPosition",editor.Text.IndexOf("第80段",StringComparison.Ordinal),1);await Task.Delay(100);
                     if(Math.Abs(view.VerticalOffset-manual)>1)throw new Exception($"Speech interrupted manual scrolling: {manual} -> {view.VerticalOffset}");
-                    await Task.Delay(900);view.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice,Environment.TickCount,-120){RoutedEvent=UIElement.PreviewMouseWheelEvent});
+                    await Task.Delay(900);view.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice,Environment.TickCount,-120){RoutedEvent=UIElement.PreviewMouseWheelEvent});await Task.Delay(30);manual=view.VerticalOffset;
                     await Task.Delay(1200);if(Math.Abs(view.VerticalOffset-manual)>1)throw new Exception("Wheel idle deadline not restarted");
                     await Task.Delay(1100);if(view.VerticalOffset<=manual+100)throw new Exception("Two-second idle did not restore latest speech position");
                     Console.WriteLine("PASS native scrolling, uninterrupted speech position updates, restarted two-second deadline and automatic return");
-                    Call("ReadingMouseWheel",view,new MouseWheelEventArgs(Mouse.PrimaryDevice,Environment.TickCount,-120));
+                    Call("ReadingMouseWheel",view,new MouseWheelEventArgs(Mouse.PrimaryDevice,Environment.TickCount,-120){RoutedEvent=UIElement.PreviewMouseWheelEvent});
                     view.ScrollToVerticalOffset(500);Call("Stop",window,new RoutedEventArgs());await Task.Delay(2200);
                     fake.Dispose();
                     if(Math.Abs(view.VerticalOffset-500)>1)throw new Exception("Stopped playback still auto-scrolls");

@@ -30,6 +30,10 @@ static class SpeechTextChecks
             var at=flow.IndexOf(step,StringComparison.Ordinal);if(flowResult.Substring(at,step.Length)!=step)throw new Exception("Plain-text flow filtered: "+step);
         }
         if(SpeechText.Filter(normal)!=normal)throw new Exception("Ordinary slash or numbers treated as paths");
+        foreach(var prose in new[]{"高/中/低的划分必须先明确口径。","装备等级、剩余耐久、实际防护能力不是同一个值，高/中/低的划分必须先明确口径。","high/medium/low","输入/处理/输出。"}){
+            if(SpeechText.Filter(prose)!=prose)throw new Exception("Slash-separated prose was incorrectly skipped: "+prose);
+        }
+        Console.WriteLine("PASS slash-separated Chinese/English prose retained, including screenshot sentence");
         foreach(var code in new[]{
             "```cpp\nconst float Dot = FVector2D::DotProduct(F, D);\nconst bool bVisible = Dot > 0.f;\n```",
             "~~~python\nprint('不要朗读')\n~~~",

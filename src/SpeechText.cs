@@ -40,6 +40,11 @@ public static class SpeechText
         @"(?<![\p{L}\p{N}/\\])" + PathPart + @"(?:[/\\]" + PathPart + @"){2,}",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
         TimeSpan.FromMilliseconds(250));
+    static readonly Regex ExplicitPathStart = new(
+        @"^(?:https?://|ftp://|www\.|[""'`]|[A-Z]:[/\\]|\\\\|/|\.{1,2}[/\\]|~/)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(250));
+    static readonly Regex FileEnding = new(@"\.[a-z0-9]{1,16}(?::\d+)?$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(250));
     static readonly Regex Skipped = new(
         @"[0-9#*]\ufe0f?\u20e3|[\p{So}\p{Sk}\p{Cs}\p{Co}\p{Cf}]|[*#_~`|\\^=<>]+|[\u2190-\u21ff\u2300-\u23ff\u2600-\u27bf\ufe0e\ufe0f\u20e3]",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
@@ -51,7 +56,8 @@ public static class SpeechText
         // Match paths before stripping backslashes and Markdown delimiters.
         preferences??=new();
         var withoutCode=WithoutCode(text,preferences);
-        var withoutPaths=preferences.SkipLinks?Paths.Replace(withoutCode,m=>new string(' ',m.Length)):withoutCode;
+        // Unrooted slash-separated prose needs filename evidence before treating it as a path.
+        var withoutPaths=preferences.SkipLinks?Paths.Replace(withoutCode,m=>ExplicitPathStart.IsMatch(m.Value)||FileEnding.IsMatch(m.Value)?new string(' ',m.Length):m.Value):withoutCode;
         return preferences.SkipDecorations?Skipped.Replace(withoutPaths,m=>new string(' ',m.Length)):withoutPaths;
     }
 

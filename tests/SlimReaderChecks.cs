@@ -39,10 +39,18 @@ static class SlimReaderChecks
                     picker.IsDropDownOpen=true;await Task.Delay(70);if(!picker.IsDropDownOpen)throw new Exception("Edge voice selector unavailable");picker.IsDropDownOpen=false;
                     Console.WriteLine("PASS first-launch sample, single reading surface, removed controls and Edge-only selector");
 
-                    const string markdown="# 表格验收\n\n| 项目 | 内容 | 数值 |\n| :--- | :---: | ---: |\n| **中文** | 单元格里的文字能够正常换行，长内容不会挤在一起。 | 123 |\n| English | Reading gives us time to think. | 456 |\n\n表格之后的正文。";
+                    const string markdown="# 表格验收\n\n17:28:13 的汇总为：\n| 项目 | 内容 | 数值 |\n| :--- | :---: | ---: |\n| **中文** | 单元格里的文字能够正常换行，长内容不会挤在一起。 | 123 |\n| English | Reading gives us time to think. | 456 |\n\n表格之后的正文。";
                     editor.Text=markdown;Call("PreviewReading",window,new RoutedEventArgs());view.UpdateLayout();
                     var table=view.Document.Blocks.OfType<Table>().Single();var rows=table.RowGroups.Single().Rows;
+                    var tableRead=view.Document.Blocks.OfType<BlockUIContainer>().Select(x=>x.Child).OfType<Button>().Single(x=>x.Content?.ToString()=="从这里开始朗读");
+                    if(tableRead.HorizontalAlignment!=HorizontalAlignment.Left)throw new Exception("Table read action not left aligned");
+                    if(Find<TextBlock>("SourceLabel").IsVisible)throw new Exception("Source metadata should be hidden");
                     if(table.Columns.Count!=3||rows.Count!=3||rows.Any(row=>row.Cells.Count!=3)||rows[0].Cells[0].FontWeight!=FontWeights.Bold||rows[0].Cells[1].TextAlignment!=TextAlignment.Center||rows[0].Cells[2].TextAlignment!=TextAlignment.Right)throw new Exception("Native table structure/alignment incorrect");
+                    foreach(var row in rows)foreach(var cell in row.Cells){
+                        if(cell.BorderThickness.Left!=0||cell.BorderThickness.Right!=0||cell.BorderThickness.Top!=0||cell.BorderThickness.Bottom!=(row==rows.Last()?0:1))throw new Exception("Table contains vertical/outer grid lines");
+                        if(cell.Background is not null&&cell.Background!=Brushes.Transparent)throw new Exception("Table header retains colored background");
+                        if(cell.BorderBrush is not SolidColorBrush line||line.Color.R<220)throw new Exception("Table separators are too dark");
+                    }
                     var runs=(List<(int Start,int Length,Run Run)>)Field("runs")!;var map=(ReadingDocument)Field("readingDocument")!;
                     foreach(var run in runs)if(markdown.Substring(run.Start,run.Length)!=run.Run.Text||map.SourcePosition(view.Document,run.Run.ContentStart)!=run.Start)throw new Exception($"Table source offsets lost: {run.Run.Text} expected={run.Start} mapped={map.SourcePosition(view.Document,run.Run.ContentStart)} prefix=[{new TextRange(view.Document.ContentStart,run.Run.ContentStart).Text}] visible=[{new TextRange(view.Document.ContentStart,view.Document.ContentEnd).Text}]");
                     var chinese=runs.First(r=>r.Run.Text=="中");view.Selection.Select(chinese.Run.ContentStart,chinese.Run.ContentEnd);view.Selection.Text="汉";await Task.Delay(40);
@@ -87,6 +95,12 @@ static class SlimReaderChecks
                         if(Math.Abs(playback.Volume-.2)>.001||!ReferenceEquals(Field("reading"),reading)||reading.IsCancellationRequested)throw new Exception("Playing volume restarted speech");
                         Call("Stop",window,new RoutedEventArgs());reading.Dispose();
                     }
+                    editor.Text=string.Concat(Enumerable.Repeat("长文替换测试。",1000));Call("PreviewReading",window,new RoutedEventArgs());view.Focus();view.SelectAll();
+                    var pendingRead=new CancellationTokenSource();Set("reading",pendingRead);
+                    var started=System.Diagnostics.Stopwatch.StartNew();
+                    await (Task)paste.Invoke(window,new object[]{new DataObject(DataFormats.UnicodeText,"**新的正文**\n\n| 表格 | 数量 |\n| --- | --- |\n| 完成 | 1 |")})!;
+                    if(!pendingRead.IsCancellationRequested||Field("reading") is not null||!editor.Text.StartsWith("**新的正文**")||editor.Text.Contains("长文替换")||!view.Document.Blocks.OfType<Table>().Any())throw new Exception("Playback select-all paste failed to cancel/replace immediately");
+                    pendingRead.Dispose();Console.WriteLine($"PASS playback full replacement of 8000 characters in {started.Elapsed.TotalMilliseconds:0}ms");
                     var requestA=JsonSerializer.Serialize(EdgeTtsClient.Request("测试","zh-CN-XiaoxiaoNeural",new(1,1,0)));
                     var requestB=JsonSerializer.Serialize(EdgeTtsClient.Request("测试","zh-CN-XiaoxiaoNeural",new(1,1,1)));
                     if(requestA!=requestB)throw new Exception("Synthesis request depends on output volume");

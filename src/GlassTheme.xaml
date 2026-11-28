@@ -11,6 +11,7 @@
  <SolidColorBrush x:Key="ReaderInlineCodeBrush" Color="#EDEDED"/>
  <SolidColorBrush x:Key="ReaderCodeBackgroundBrush" Color="#F4F4F4"/>
  <SolidColorBrush x:Key="ReaderCodeBorderBrush" Color="#E4E4E4"/>
+ <SolidColorBrush x:Key="ReaderTableLineBrush" Color="#ECECEC"/>
  <SolidColorBrush x:Key="ReaderCodeInkBrush" Color="#252525"/>
  <SolidColorBrush x:Key="ReaderLinkBrush" Color="#006BD6"/>
  <SolidColorBrush x:Key="ReaderKeywordBrush" Color="#A82476"/>
