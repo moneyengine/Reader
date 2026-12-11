@@ -41,7 +41,13 @@
         <DockPanel Margin="0,0,0,18"><Button x:Name="EditButton" Visibility="Collapsed"/><StackPanel><TextBlock Text="把阅读交给声音" FontSize="24" FontWeight="SemiBold"/><TextBlock x:Name="TextCount" Text="朗读正文 · 0 字" Foreground="{DynamicResource MutedBrush}" Margin="0,6,0,0"/></StackPanel></DockPanel>
         <TextBox Grid.Row="1" x:Name="Editor" TextChanged="EditorChanged" AcceptsReturn="True" AcceptsTab="True" TextWrapping="Wrap" BorderThickness="0" Background="Transparent" Padding="0" FontSize="19" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="待朗读文本"/>
         <RichTextBox Grid.Row="1" x:Name="ReadingView" Visibility="Collapsed" AcceptsReturn="True" AcceptsTab="True" IsDocumentEnabled="True" BorderThickness="0" Padding="0" VerticalScrollBarVisibility="Auto" Foreground="{DynamicResource InkBrush}" Background="Transparent" TextChanged="ReadingChanged" PreviewMouseWheel="ReadingMouseWheel" PreviewMouseRightButtonDown="ReadingRightClick" AutomationProperties.Name="朗读正文"><RichTextBox.Resources><Style TargetType="ScrollBar" BasedOn="{StaticResource ReadingScrollBar}"/></RichTextBox.Resources></RichTextBox>
-        <StackPanel Grid.Row="1" x:Name="EmptyHint" VerticalAlignment="Center" HorizontalAlignment="Center" IsHitTestVisible="False"><TextBlock Text="从一段文字开始" FontSize="21" Foreground="{DynamicResource MutedBrush}" HorizontalAlignment="Center"/><TextBlock Text="Ctrl+V 粘贴文字或截图，识别后即可朗读" Foreground="{DynamicResource MutedBrush}" Margin="0,12,0,0"/></StackPanel>
+        <StackPanel Grid.Row="1" x:Name="EmptyHint" VerticalAlignment="Center" HorizontalAlignment="Center" IsHitTestVisible="False">
+         <Border Width="48" Height="48" CornerRadius="14" Background="{DynamicResource LensBrush}" HorizontalAlignment="Center" Margin="0,0,0,14">
+          <TextBlock Text="&#xE8F1;" FontFamily="Segoe MDL2 Assets" FontSize="22" Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+         </Border>
+         <TextBlock Text="从一段文字开始" FontSize="20" FontWeight="SemiBold" Foreground="{DynamicResource InkBrush}" HorizontalAlignment="Center"/>
+         <TextBlock Text="按 Ctrl+V 粘贴文字、Markdown 或截图，内容仅在本地加密保存" Foreground="{DynamicResource MutedBrush}" FontSize="12" Margin="0,8,0,0" HorizontalAlignment="Center"/>
+        </StackPanel>
        </Grid>
       </Border>
       <Border Grid.Column="1" x:Name="OriginalPanel" Background="{DynamicResource GlassBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="21" Margin="9,0,0,0" Padding="13" Visibility="Collapsed">

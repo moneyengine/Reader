@@ -11,6 +11,9 @@ internal static class Program
     static void Main(string[] args){System.Windows.Forms.WindowsFormsSynchronizationContext.AutoInstall=false;Run(args).GetAwaiter().GetResult();}
     static async Task Run(string[] args)
     {
+if (args.Contains("--check-speech-cache-ui")) { try { await SpeechCacheUiChecks.Run(); } catch(Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode=1; } return; }
+if (args.Contains("--check-speech-cache")) { try { await SpeechAudioSessionChecks.Run(); } catch(Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode=1; } return; }
+if (args.Contains("--check-long-text")) { try { await LongTextChecks.Run(args.Contains("--saved-text")); } catch(Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode=1; } return; }
 
 if (args.Contains("--check-small-window")) { try { await SmallWindowChecks.Run(); } catch(Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode=1; } return; }
 if (args.Contains("--check-reading-typography")) { try { await ReadingTypographyChecks.Run(); } catch(Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode=1; } return; }

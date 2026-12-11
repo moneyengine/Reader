@@ -35,6 +35,9 @@ public partial class NativeReaderWindow : Window
     int contextPosition;
     CancellationTokenSource? reading, dictionary;
     Playback? player;
+    SpeechAudioSession? speechSession;
+    readonly List<int> speechBoundaries=new();
+    void ClearSpeechSession(){speechSession?.Dispose();speechSession=null;}
     List<VoiceChoice> voices=new();
     readonly ObservableCollection<DictionaryWord> words=new();
     readonly Dictionary<string,DictionaryWord> dictionaryCache=new(StringComparer.OrdinalIgnoreCase);
@@ -53,8 +56,10 @@ public partial class NativeReaderWindow : Window
     void SelectNavigation(string page){
         foreach(var pair in new[]{(ReadNavButton,"reader"),(HistoryNavButton,"history"),(settingsNav,"settings")}){
             if(pair.Item1 is not {} button)continue;
-            button.SetResourceReference(Control.ForegroundProperty,pair.Item2==page?"AccentBrush":"InkBrush");
-            if(pair.Item2==page)button.SetResourceReference(Control.BackgroundProperty,"LensBrush");else button.Background=Brushes.Transparent;
+            bool active=pair.Item2==page;
+            button.SetResourceReference(Control.ForegroundProperty,active?"InkBrush":"MutedBrush");
+            button.FontWeight=active?FontWeights.SemiBold:FontWeights.Normal;
+            if(active)button.SetResourceReference(Control.BackgroundProperty,"CardBrush");else button.Background=Brushes.Transparent;
         }
     }
     int wordHighlight=-1,wordHighlightEnd=-1;
@@ -108,9 +113,9 @@ public partial class NativeReaderWindow : Window
         Words.ItemsSource=words;loading=false;ApplyTheme();UpdateTuningLabels();UpdateTextCount();PositionLabel.Text=$"0 / {Editor.Text.Length}";LoadVoices();SetBusy(false);
         RenderText();SaveState();
         if(statePath is null)tray=new ReaderTray(ShowFromTray,()=>Play(this,new()),()=>Stop(this,new()),Close,()=>new(reading is not null,paused,ocrBusy,!string.IsNullOrWhiteSpace(Editor.Text)));
-        saveTimer.Tick+=(_,_)=>{saveTimer.Stop();SaveState();if(DictionaryPanel.Visibility==Visibility.Visible)RefreshDictionary(null,new());};
+        saveTimer.Tick+=(_,_)=>{saveTimer.Stop();SaveState();if(DictionaryPanel.Visibility==Visibility.Visible||(originalRequested&&activeInspectorTab=="dict"))RefreshDictionary(null,new());};
         tuningTimer.Tick+=async (_,_)=>{tuningTimer.Stop();if(reading is not null&&!ocrBusy&&!paused){var pos=position;CancelRead();await Begin(pos);}};
-        Closed+=(_,_)=>{tray?.Dispose();saveTimer.Stop();tuningTimer.Stop();scrollResumeTimer.Stop();CancelRead();dictionary?.Cancel();SaveState();dictionaryHttp.Dispose();};
+        Closed+=(_,_)=>{tray?.Dispose();saveTimer.Stop();tuningTimer.Stop();scrollResumeTimer.Stop();CancelRead();ClearSpeechSession();dictionary?.Cancel();SaveState();dictionaryHttp.Dispose();};
     }
     void SaveState()
     {
@@ -154,7 +159,7 @@ public partial class NativeReaderWindow : Window
     {
         if(loading||loadingVoices||Voice.SelectedItem is not VoiceChoice voice)return;
         var restart=reading is not null&&!ocrBusy;var pos=position;if(restart)CancelRead();
-        settings.EdgeVoice=voice.Id;SaveSettings();
+        ClearSpeechSession();settings.EdgeVoice=voice.Id;SaveSettings();
         CompactVoice.Text=voice.Name;
         RefreshVoiceTile();
         if(restart)await Begin(pos);
@@ -177,14 +182,14 @@ public partial class NativeReaderWindow : Window
     void EditorChanged(object sender,TextChangedEventArgs e)
     {
         if(TextCount is null)return;UpdateTextCount();
-        if(loading)return;state.SuppressCurrentHistory=false;if(!ocrBusy)historyNote=null;position=0;Seek.Value=0;PositionLabel.Text=$"0 / {Editor.Text.Length}";
+        if(loading)return;ClearSpeechSession();state.SuppressCurrentHistory=false;if(!ocrBusy)historyNote=null;position=0;Seek.Value=0;PositionLabel.Text=$"0 / {Editor.Text.Length}";
         UpdateSource();saveTimer.Stop();saveTimer.Start();
     }
     void UpdateTextCount()
     {
-        TextCount.Text=$"{(ReadingView.Visibility==Visibility.Visible?"朗读正文":"文本输入")} · {Editor.Text.Length} 字";
+        TextCount.Text=$"{Editor.Text.Length} 字";
         if(EmptyHint is not null)EmptyHint.Visibility=string.IsNullOrEmpty(Editor.Text)?Visibility.Visible:Visibility.Collapsed;
-        stitchFontIndicator.Text=$"{Editor.FontSize:0}px";
+        stitchFontIndicator.Text=$"{Editor.FontSize:0}";
         if(stitchReadMode is not null){stitchReadMode.SetResourceReference(Control.BackgroundProperty,ReadingView.Visibility==Visibility.Visible?"CardBrush":"LensBrush");EditButton.SetResourceReference(Control.BackgroundProperty,Editor.Visibility==Visibility.Visible?"CardBrush":"LensBrush");}
         if(PlayButton is not null&&!ocrBusy)PlayButton.IsEnabled=!string.IsNullOrWhiteSpace(Editor.Text);tray?.Refresh();
     }
@@ -209,14 +214,16 @@ public partial class NativeReaderWindow : Window
             if(activeTuning is not null)activeTuning=activeTuning with{Volume=Volume.Value};
             return;
         }
+        if(reading is null)ClearSpeechSession();
         if(reading is not null&&!ocrBusy){tuningTimer.Stop();tuningTimer.Start();}
     }
     void SetBusy(bool busy)
     {
         PauseButton.IsEnabled=busy&&!ocrBusy&&!paused;StopButton.IsEnabled=busy;
         CaptureButton.IsEnabled=!busy;ImageOcrButton.IsEnabled=!busy;OcrEngineChoice.IsEnabled=!busy;Editor.IsReadOnly=busy;ImportButton.IsEnabled=!busy;
-        PlayButton.Content=paused?"▶ 继续":busy&&waitingForSpeech?$"等待 {waitingSeconds}s":busy&&!ocrBusy?"Ⅱ 暂停":"▶ 播放";PlayButton.IsEnabled=!ocrBusy&&!string.IsNullOrWhiteSpace(Editor.Text);
+        PlayButton.Content=paused?"▶ 继续":busy&&waitingForSpeech?$"等待 {waitingSeconds}s":busy&&!ocrBusy?"Ⅱ 暂停":"▶ 朗读";PlayButton.IsEnabled=!ocrBusy&&!string.IsNullOrWhiteSpace(Editor.Text);
         PlayerState.Text=ocrBusy?"正在识别":paused?"已暂停":busy?"正在朗读":"等待朗读";
+        playerStateDot?.SetResourceReference(System.Windows.Shapes.Shape.FillProperty,busy&&!paused?"AccentBrush":"MutedBrush");
         PasteButton.IsEnabled=!ocrBusy;tray?.Refresh();
         UpdateInspectorSummary();
         ReadingView.IsReadOnly=ocrBusy;
@@ -224,6 +231,7 @@ public partial class NativeReaderWindow : Window
     }
     void CancelRead()
     {
+        speechSession?.SuspendPrefetch();
         tuningTimer.Stop();
         scrollResumeTimer.Stop();lastWheel=0;
         if(ocrBusy){historyNote="识别已停止，可从原图重新识字";SaveState();}
@@ -233,8 +241,23 @@ public partial class NativeReaderWindow : Window
     {
         focusApplied=false;
         FlushReadingEdit();
-        spokenText=Editor.Text;highlight=-1;highlightEnd=-1;wordHighlight=-1;wordHighlightEnd=-1;runs.Clear();
-        var doc=MarkdownReading.Render(spokenText,Editor.FontSize,(Brush)FindResource("InkBrush"),async index=>{if(ocrBusy)return;CancelRead();await Begin(index);},runs,state.ReadingPreferences,OpenReadingLink,CopyReadingCode);
+        spokenText=Editor.Text;highlight=-1;highlightEnd=-1;wordHighlight=-1;wordHighlightEnd=-1;runs.Clear();speechBoundaries.Clear();
+        // Per-character FlowDocument elements make large pastes and session restore
+        // monopolize the dispatcher. Keep the full source in the native text editor.
+        if(spokenText.Length>12000){
+            updatingReadingDocument=true;
+            try{ReadingView.Document=new FlowDocument();readingDocument=null;}
+            finally{updatingReadingDocument=false;}
+            renderedText=spokenText;renderedPreferences=state.ReadingPreferences;
+            ReadingView.Visibility=Visibility.Collapsed;Editor.Visibility=Visibility.Visible;
+            Editor.VerticalScrollBarVisibility=ScrollBarVisibility.Auto;
+            Editor.TextWrapping=TextWrapping.NoWrap;
+            Editor.HorizontalScrollBarVisibility=ScrollBarVisibility.Auto;
+            EditButton.Visibility=Visibility.Collapsed;UpdateTextCount();
+            Status.Text="长文本轻量模式 · 保留完整正文，可编辑和朗读";
+            return;
+        }
+        var doc=MarkdownReading.Render(spokenText,Editor.FontSize,(Brush)FindResource("InkBrush"),async index=>{if(ocrBusy)return;CancelRead();await Begin(index);},runs,state.ReadingPreferences,OpenReadingLink,CopyReadingCode,speechBoundaries);
         doc.FontFamily=Editor.FontFamily;
         updatingReadingDocument=true;
         try{ReadingView.Document=doc;readingDocument=new ReadingDocument(doc,spokenText,runs);}
@@ -317,7 +340,8 @@ public partial class NativeReaderWindow : Window
             };
         }
         Editor.PreviewMouseRightButtonDown+=(_,e)=>{var index=Editor.GetCharacterIndexFromPoint(e.GetPosition(Editor),true);contextPosition=Math.Max(0,index);};
-        ReadingView.CommandBindings.Add(new CommandBinding(ApplicationCommands.Paste,Paste,(_,e)=>{e.CanExecute=!ocrBusy;e.Handled=true;}));
+        foreach(var control in new Control[]{Editor,ReadingView})
+            control.CommandBindings.Add(new CommandBinding(ApplicationCommands.Paste,Paste,(_,e)=>{e.CanExecute=!ocrBusy;e.Handled=true;}));
     }
     void QueueCodeSurfaceUpdate()
     {
@@ -410,18 +434,24 @@ public partial class NativeReaderWindow : Window
         Playback? cloudPlayer=null;
         try{
                 var client=new EdgeTtsClient();
-                var pieces=TextChunks.Split(speechText[start..],150,true).ToArray();var offset=start;
-                using var generation=CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
+                var key=new SpeechAudioKey(text,speechText,voice.Id,tuning.Rate,tuning.Pitch,settings.EdgePython);
+                if(speechSession?.Key!=key){
+                    ClearSpeechSession();
+                    speechSession=new SpeechAudioSession(key,speechBoundaries,(chunk,ct)=>client.Generate(chunk,key.Voice,tuning,key.Python,ct));
+                }
+                var session=speechSession;
+                var pieces=session.From(start).ToArray();
                 Task<EdgeAudio>? prepared=null;
                 try{
                     for(int i=0;i<pieces.Length;i++){
                         cts.Token.ThrowIfCancellationRequested();while(paused)await Task.Delay(30,cts.Token);
-                        var chunk=pieces[i];if(!SpeechText.HasWords(chunk)){offset+=chunk.Length;continue;}
-                        Status.Text=$"Edge 自然语音 · 正在生成第 {i+1} 段 · 正文发送至微软";
-                        prepared??=client.Generate(chunk,voice.Id,tuning,settings.EdgePython,generation.Token);
+                        var piece=pieces[i];var chunk=piece.Text;var offset=piece.Start;
+                        prepared??=session.Get(piece,cts.Token);
+                        Status.Text=prepared.IsCompletedSuccessfully?$"Edge 自然语音 · 第 {i+1} 段 · 复用已生成语音":$"Edge 自然语音 · 正在生成第 {i+1} 段 · 正文发送至微软";
+                        session.PrefetchFrom(piece.End);
                         ReaderDiagnostics.Write($"edge segment={i+1} sourceOffset={offset} length={chunk.Length} generationWaiting");
                         var waiting=System.Diagnostics.Stopwatch.StartNew();
-                        waitingForSpeech=true;waitingSeconds=0;SetBusy(true);
+                        waitingForSpeech=!prepared.IsCompleted;waitingSeconds=0;SetBusy(true);
                         while(!prepared.IsCompleted){
                             cts.Token.ThrowIfCancellationRequested();
                             if(reading==cts){waitingSeconds=(int)waiting.Elapsed.TotalSeconds;SetBusy(true);Status.Text=$"Edge 第 {i+1} 段 · 等待在线语音返回 {waitingSeconds} 秒（可停止）";}
@@ -434,8 +464,8 @@ public partial class NativeReaderWindow : Window
                         cloudPlayer=new Playback{Volume=(float)Volume.Value};player=cloudPlayer;if(paused)cloudPlayer.Pause();
                     await cloudPlayer.Add(pcm,cts.Token);ReportPosition(offset,1);
                         waitingForSpeech=false;SetBusy(true);
-                        // Prefetch at most one next segment while the current segment is playing.
-                        if(i+1<pieces.Length&&!paused&&SpeechText.HasWords(pieces[i+1]))prepared=client.Generate(pieces[i+1],voice.Id,tuning,settings.EdgePython,generation.Token);
+                        // Attach playback to the same tasks as document pre-generation.
+                        if(i+1<pieces.Length&&!paused)prepared=session.Get(pieces[i+1],cts.Token);
                         Status.Text=$"Edge 自然语音 · 第 {i+1} 段 · {(audio.Marks.Count>0?"文字同步朗读":"段落进度")}";
                         int mark=0;var drain=cloudPlayer.Drain(cts.Token);
                         while(!drain.IsCompleted){
@@ -445,9 +475,9 @@ public partial class NativeReaderWindow : Window
                             if(latest is {} cue&&reading==cts)ReportPosition(offset+cue.Start,cue.Length);
                             await Task.Delay(30,cts.Token);
                         }
-                        await drain;ReaderDiagnostics.Write($"edge segment={i+1} playbackDrained");cloudPlayer.Dispose();if(ReferenceEquals(player,cloudPlayer))player=null;cloudPlayer=null;offset+=chunk.Length;
+                        await drain;ReaderDiagnostics.Write($"edge segment={i+1} playbackDrained");cloudPlayer.Dispose();if(ReferenceEquals(player,cloudPlayer))player=null;cloudPlayer=null;
                     }
-                }finally{generation.Cancel();if(prepared is not null){try{await prepared;}catch{ /* Observe a canceled/failed prefetch; original operation owns error reporting. */ }}}
+                }finally{cts.Cancel();if(prepared is not null){try{await prepared;}catch{ /* Observe a canceled player wait; shared synthesis belongs to the document session. */ }}}
             if(reading==cts){ReportPosition(text.Length,0);Status.Text="朗读完成";position=0;}
         }catch(OperationCanceledException)when(cts.IsCancellationRequested){}
         catch(Exception ex){ReaderDiagnostics.Write($"reading failed type={ex.GetType().Name} position={position}");if(reading==cts){Status.Text=ex.Message;if(ex.Message.Contains("45001125"))MessageBox.Show(this,ex.Message,"文本审核未通过");}}
@@ -488,12 +518,13 @@ public partial class NativeReaderWindow : Window
             if(text is not null){
                 FlushReadingEdit();
                 var atSelection=(pasteAtReadingSelection||ReadingView.IsKeyboardFocusWithin)&&readingDocument is not null;
-                var replaceAll=!atSelection||ReadingView.Selection.Start.CompareTo(ReadingView.Document.ContentStart)<=0&&ReadingView.Selection.End.CompareTo(ReadingView.Document.ContentEnd)>=0;
-                var range=replaceAll?(Start:0,End:Editor.Text.Length):readingDocument!.SourceRange(ReadingView.Document,ReadingView.Selection.Start,ReadingView.Selection.End,Editor.Text.Length);
+                var atEditor=Editor.IsVisible&&(Editor.IsKeyboardFocusWithin||Editor.ContextMenu?.IsOpen==true||pasteAtReadingSelection);
+                var replaceAll=!atSelection&&!atEditor||atSelection&&ReadingView.Selection.Start.CompareTo(ReadingView.Document.ContentStart)<=0&&ReadingView.Selection.End.CompareTo(ReadingView.Document.ContentEnd)>=0;
+                var range=replaceAll?(Start:0,End:Editor.Text.Length):atEditor?(Start:Editor.SelectionStart,End:Editor.SelectionStart+Editor.SelectionLength):readingDocument!.SourceRange(ReadingView.Document,ReadingView.Selection.Start,ReadingView.Selection.End,Editor.Text.Length);
                 if(replaceAll){runs.Clear();highlight=highlightEnd=wordHighlight=wordHighlightEnd=-1;focusApplied=false;}
                 CancelRead();
                 if(replaceAll){Editor.Text=text;}
-                else if(atSelection&&readingDocument is not null){
+                else if(atSelection||atEditor){
                     Editor.Text=Editor.Text[..range.Start]+text+Editor.Text[range.End..];
                 }else{NewDocument("粘贴文本");Editor.Text=text;}
                 RenderText();SaveState();return;
@@ -507,14 +538,15 @@ public partial class NativeReaderWindow : Window
     async void SeekKey(object sender,KeyEventArgs e){if(e.Key is Key.Left or Key.Right or Key.Home or Key.End){var start=(int)Math.Round(Seek.Value*Editor.Text.Length);CancelRead();await Begin(start);}}
     void Smaller(object sender,RoutedEventArgs e)=>SetFont(Editor.FontSize-1);
     void Larger(object sender,RoutedEventArgs e)=>SetFont(Editor.FontSize+1);
-    void SetFont(double size){FlushReadingEdit();Editor.FontSize=Math.Clamp(size,13,32);stitchFontIndicator.Text=$"{Editor.FontSize:0}px";updatingReadingDocument=true;try{MarkdownReading.Resize(ReadingView.Document,Editor.FontSize);}finally{updatingReadingDocument=false;}if(reading is not null)ReportPosition(position,1);SaveState();}
+    void SetFont(double size){FlushReadingEdit();Editor.FontSize=Math.Clamp(size,13,32);stitchFontIndicator.Text=$"{Editor.FontSize:0}";updatingReadingDocument=true;try{MarkdownReading.Resize(ReadingView.Document,Editor.FontSize);}finally{updatingReadingDocument=false;}if(reading is not null)ReportPosition(position,1);SaveState();}
     void ToggleTheme(object sender,RoutedEventArgs e){state.Dark=!state.Dark;state.ThemeMode=state.Dark?"Dark":"Light";ApplyTheme();SaveState();}
     void ApplyTheme()
     {
         if(state.ThemeMode=="System"){try{state.Dark=(int?)Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","AppsUseLightTheme",1)==0;}catch{ }}
         GlassWindow.Apply(this,state.Dark,state.ReducedTransparency);
         TransparencyMenu.IsChecked=state.ReducedTransparency;
-        if(ReadingView.Document is not null){ReadingView.Document.Foreground=(Brush)FindResource("InkBrush");ApplySentenceFocus(reading is not null);}
+        if(themeToggleButton is not null){StitchAssets.SetIcon(themeToggleButton,state.Dark?"light_mode":"dark_mode",16);themeToggleButton.ToolTip=state.Dark?"切换到浅色纸感":"切换到静谧深色";}
+        if(ReadingView.Document is not null){ReadingView.Document.Foreground=(Brush)FindResource("InkBrush");ApplySentenceFocus(reading is not null);QueueCodeSurfaceUpdate();}
     }
     void ToggleTransparency(object sender,RoutedEventArgs e){state.ReducedTransparency=!state.ReducedTransparency;ApplyTheme();SaveState();}
     void ShowFromTray()
@@ -526,7 +558,7 @@ public partial class NativeReaderWindow : Window
     void TogglePinned(object sender,RoutedEventArgs e)
     {
         pinned=!pinned;Topmost=compact||pinned;
-        StitchAssets.SetIcon(PinButton,"push_pin");
+        StitchAssets.SetIcon(PinButton,"push_pin",16);
         PinButton.ToolTip=pinned?"取消窗口置顶":"窗口置顶";
         PinButton.SetResourceReference(Control.ForegroundProperty,pinned?"AccentBrush":"InkBrush");
         System.Windows.Automation.AutomationProperties.SetName(PinButton,pinned?"取消窗口置顶":"窗口置顶");
@@ -617,16 +649,15 @@ public partial class NativeReaderWindow : Window
     {
         compact=!compact;
         if(compact){normalState=WindowState;normalHeight=Height;normalWidth=Width;normalLeft=Left;normalTop=Top;WindowState=WindowState.Normal;}
-        foreach(var control in new UIElement[]{Header,OcrBar,ReadingArea,VoicePanel,ProgressPanel,StatusPanel,bottomNavigation})control.Visibility=compact?Visibility.Collapsed:Visibility.Visible;
-        RailColumn.Width=new GridLength(0);TuningPanel.Visibility=!compact&&tuningExpanded?Visibility.Visible:Visibility.Collapsed;
+        ReadingArea.Visibility=compact?Visibility.Collapsed:Visibility.Visible;
+        ProgressPanel.Visibility=compact?Visibility.Collapsed:Visibility.Visible;
+        RailColumn.Width=new GridLength(0);TuningPanel.Visibility=Visibility.Collapsed;
         RestartButton.Visibility=compact?Visibility.Collapsed:Visibility.Visible;
         CompactVoice.Visibility=ExpandButton.Visibility=compact?Visibility.Visible:Visibility.Collapsed;
-        MinWidth=compact?490:820;MinHeight=compact?125:320;
-        if(compact){Width=540;Height=136;Top=Math.Max(SystemParameters.WorkArea.Top,Math.Min(Top,SystemParameters.WorkArea.Bottom-Height));Left=Math.Max(SystemParameters.WorkArea.Left,Math.Min(Left,SystemParameters.WorkArea.Right-Width));}
+        MinWidth=compact?490:820;MinHeight=compact?118:320;
+        if(compact){Width=490;Height=126;Top=Math.Max(SystemParameters.WorkArea.Top,Math.Min(Top,SystemParameters.WorkArea.Bottom-Height));Left=Math.Max(SystemParameters.WorkArea.Left,Math.Min(Left,SystemParameters.WorkArea.Right-Width));}
         else{Width=normalWidth;Height=normalHeight;Left=normalLeft;Top=normalTop;WindowState=normalState;}
-        PlayerLayout.ColumnDefinitions[0].Width=new GridLength(compact?0:1,compact?GridUnitType.Pixel:GridUnitType.Star);
-        PlayerLayout.ColumnDefinitions[1].Width=compact?new GridLength(1,GridUnitType.Star):GridLength.Auto;
-        PlaybackControls.HorizontalAlignment=compact?HorizontalAlignment.Center:HorizontalAlignment.Right;
+        PlaybackControls.HorizontalAlignment=HorizontalAlignment.Center;
         MaximizeCaptionButton.IsEnabled=!compact;
         Topmost=compact||pinned;LayoutStitchFooter();AdaptPanels();
     }
@@ -634,13 +665,15 @@ public partial class NativeReaderWindow : Window
     {
         if(OriginalPanel is null)return;
         bool show=originalRequested&&!compact&&!MinimalReadingChrome;
-        if(ActualWidth<1060&&DictionaryPanel.Visibility==Visibility.Visible)show=false;
-        OriginalColumn.Width=new GridLength(show?(ActualWidth>=1120?340:Math.Clamp(ActualWidth*.27,220,310)):0);
+        OriginalColumn.Width=new GridLength(show?(ActualWidth>=1120?334:Math.Clamp(ActualWidth*.28,254,324)):0);
         OriginalPanel.Visibility=show?Visibility.Visible:Visibility.Collapsed;
-        if(show&&originalZoom==0){OriginalImage.MaxWidth=Math.Max(80,OriginalColumn.Width.Value-52);OriginalScroll.Height=176;OriginalImage.MaxHeight=176;}
+        if(inspectorToggleButton is not null){
+            if(show)inspectorToggleButton.SetResourceReference(Control.BackgroundProperty,"LensBrush");else inspectorToggleButton.Background=Brushes.Transparent;
+            inspectorToggleButton.SetResourceReference(Control.ForegroundProperty,show?"AccentBrush":"InkBrush");
+        }
+        if(show&&originalZoom==0){OriginalImage.MaxWidth=Math.Max(80,OriginalColumn.Width.Value-40);OriginalScroll.Height=184;OriginalImage.MaxHeight=184;}
         if(stitchImagePlaceholder is not null){stitchImagePlaceholder.Visibility=lastOcrImage is null?Visibility.Visible:Visibility.Collapsed;stitchImageDetails.Text=OriginalImage.Source is System.Windows.Media.Imaging.BitmapSource bitmap?$"分辨率：{bitmap.PixelWidth} × {bitmap.PixelHeight}":"此记录没有关联原图。";}
         UpdateInspectorSummary();
-        if(ActualWidth<1000&&OriginalPanel.Visibility==Visibility.Visible){DictionaryPanel.Visibility=Visibility.Collapsed;DictionaryColumn.Width=new GridLength(0);}
     }
     void Shortcut(object sender,KeyEventArgs e)
     {
@@ -712,7 +745,7 @@ public partial class NativeReaderWindow : Window
             originalZoom=0;OriginalImage.Width=double.NaN;OriginalScroll.HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled;ZoomLabel.Content="适应";if(open)originalRequested=true;AdaptPanels();
         }catch(Exception ex){Status.Text="原图预览失败："+ex.Message;}
     }
-    void PreviewOcrImage(object sender,RoutedEventArgs e){originalRequested=!originalRequested;UpdateOriginal(false);AdaptPanels();}
+    void PreviewOcrImage(object sender,RoutedEventArgs e){originalRequested=!originalRequested;UpdateOriginal(false);if(originalRequested&&lastOcrImage is not null)SelectInspectorTab("ocr");AdaptPanels();}
     void CloseOriginal(object sender,RoutedEventArgs e){originalRequested=false;AdaptPanels();}
     void ResetZoom(object sender,RoutedEventArgs e){originalZoom=0;OriginalImage.Width=double.NaN;OriginalScroll.HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled;ZoomLabel.Content="适应";AdaptPanels();}
     void ZoomIn(object sender,RoutedEventArgs e)=>ZoomOriginal(.25);
@@ -745,8 +778,9 @@ public partial class NativeReaderWindow : Window
     }
     void ToggleDictionary(object sender,RoutedEventArgs e)
     {
-        bool show=DictionaryPanel.Visibility!=Visibility.Visible;DictionaryPanel.Visibility=show?Visibility.Visible:Visibility.Collapsed;DictionaryColumn.Width=new GridLength(show?290:0);
-        if(show){originalRequested=false;AdaptPanels();RefreshDictionary(sender,e);}else{dictionary?.Cancel();AdaptPanels();}
+        if(originalRequested&&activeInspectorTab=="dict"){originalRequested=false;dictionary?.Cancel();AdaptPanels();return;}
+        originalRequested=true;SelectInspectorTab("dict");AdaptPanels();
+        if(pageHost.Visibility==Visibility.Visible)BackToReading(sender,e);
     }
     void DictionaryOptChanged(object sender,RoutedEventArgs e){if(!loading)RefreshDictionary(sender,e);}
     async void RefreshDictionary(object? sender,RoutedEventArgs e)

@@ -83,33 +83,34 @@ public static class GlassWindow
             window.Resources["LensBrush"] = window.Resources["SelectionBrush"] = SystemColors.ControlBrush;
             window.Resources["PrimaryTextBrush"]=SystemColors.HighlightTextBrush;
         }
-        // Stitch Fluent Clarity palette: stable reading surface and restrained blue controls.
+        // Quiet Paper & Serene Slate palette: calm reading surface and restrained cobalt controls.
         if(!SystemParameters.HighContrast){
-            Brush("PageBrush",dark?"#202020":"#F8F9FF");
-            Brush("ShellBrush",dark?"#202020":"#F8F9FF");
-            Brush("GlassBrush",dark?"#292929":"#EFF4FF");
-            Brush("CardBrush",dark?"#242424":"#FFFFFF");
-            Brush("InkBrush",dark?"#F1F1F1":"#0B1C30");
-            Brush("MutedBrush",dark?"#B8BCC5":"#434655");
-            Brush("LineBrush",dark?"#414752":"#C3C6D7");
-            Brush("AccentBrush",dark?"#A6C8FF":"#004AC6");
-            Brush("PrimaryBrush",dark?"#A6C8FF":"#2563EB");
-            Brush("PrimaryTextBrush",dark?"#001C3B":"#FFFFFF");
-            Brush("LensBrush",dark?"#263D54":"#E5EEFF");
-            Brush("SelectionBrush",dark?"#263D54":"#D5E3FF");
+            Brush("PageBrush",dark?"#181B21":"#FAF8F4");
+            Brush("ShellBrush",dark?"#181B21":"#FAF8F4");
+            Brush("GlassBrush",dark?"#242933":"#F2EFE8");
+            Brush("CardBrush",dark?"#1F242C":"#FFFFFF");
+            Brush("InkBrush",dark?"#EDEFF4":"#1A1D24");
+            Brush("MutedBrush",dark?"#98A1B2":"#686660");
+            Brush("LineBrush",dark?"#323946":"#E6E1D6");
+            Brush("AccentBrush",dark?"#60A5FA":"#2563EB");
+            Brush("PrimaryBrush",dark?"#60A5FA":"#2563EB");
+            Brush("PrimaryTextBrush",dark?"#0B1526":"#FFFFFF");
+            Brush("LensBrush",dark?"#24344D":"#E8F0FE");
+            Brush("SelectionBrush",dark?"#24344D":"#DBEAFE");
+            Brush("TrackBrush",dark?"#4A5568":"#D6D1C7");
         }
         window.Background=acrylic?Brushes.Transparent:(Brush)window.FindResource("PageBrush");
-        Brush("ReaderInlineCodeBrush",dark?"#383838":"#EDEDED");
-        Brush("ReaderCodeBackgroundBrush",dark?"#2C2C2C":"#F4F4F4");
-        Brush("ReaderCodeBorderBrush",dark?"#414141":"#E4E4E4");
-        Brush("ReaderTableLineBrush",dark?"#3C3C3C":"#ECECEC");
-        Brush("ReaderCodeInkBrush",dark?"#E8E8E8":"#252525");
-        Brush("ReaderLinkBrush",dark?"#8EC6FF":"#006BD6");
+        Brush("ReaderInlineCodeBrush",dark?"#2D3340":"#EFECE6");
+        Brush("ReaderCodeBackgroundBrush",dark?"#232832":"#F4F1EA");
+        Brush("ReaderCodeBorderBrush",dark?"#353C4A":"#E5E0D5");
+        Brush("ReaderTableLineBrush",dark?"#313846":"#EAE5DC");
+        Brush("ReaderCodeInkBrush",dark?"#E6EAF2":"#252830");
+        Brush("ReaderLinkBrush",dark?"#7BB6FF":"#1D4ED8");
         Brush("ReaderKeywordBrush",dark?"#F092C5":"#A82476");
         Brush("ReaderTypeBrush",dark?"#BFA9FF":"#6741D9");
         Brush("ReaderStringBrush",dark?"#8DD5A9":"#187448");
         Brush("ReaderNumberBrush",dark?"#FFB580":"#B44C10");
-        Brush("ReaderCommentBrush",dark?"#B4B4B4":"#626262");
+        Brush("ReaderCommentBrush",dark?"#8C95A6":"#75736D");
         if(SystemParameters.HighContrast){
             window.Resources["ReaderInlineCodeBrush"]=window.Resources["ReaderCodeBackgroundBrush"]=SystemColors.WindowBrush;
             window.Resources["ReaderCodeBorderBrush"]=SystemColors.WindowTextBrush;

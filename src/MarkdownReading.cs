@@ -42,7 +42,7 @@ public static class MarkdownReading
         int Count(ContainerBlock parent)=>parent.Sum(block=>block is CodeBlock code?(code is FencedCodeBlock fence&&fence.Info?.Trim().Equals("text",StringComparison.OrdinalIgnoreCase)==true?0:1):block is ContainerBlock nested?Count(nested):0);
         return Count(Markdown.Parse(text,Pipeline));
     }
-    public static FlowDocument Render(string text,double size,Brush ink,Action<int> jump,List<(int Start,int Length,Run Run)> runs,ReadingPreferences? preferences=null,Action<Uri>? navigate=null,Action<string>? copy=null)
+    public static FlowDocument Render(string text,double size,Brush ink,Action<int> jump,List<(int Start,int Length,Run Run)> runs,ReadingPreferences? preferences=null,Action<Uri>? navigate=null,Action<string>? copy=null,ICollection<int>? speechBoundaries=null)
     {
         preferences??=new();
         var doc=new FlowDocument{FontSize=size,Foreground=ink,PagePadding=new Thickness(0),LineHeight=LineHeight(size)};
@@ -131,6 +131,7 @@ public static class MarkdownReading
                     target.Add(rendered);
                     var afterTable=Math.Min(text.Length,fragmentOffset+table.Span.End+1);
                     while(afterTable<text.Length&&char.IsWhiteSpace(text[afterTable]))afterTable++;
+                    speechBoundaries?.Add(afterTable);
                     var readButton=new Button{Content="从这里开始朗读",ToolTip="从表格后的正文开始朗读",HorizontalAlignment=HorizontalAlignment.Left,MinHeight=26,Padding=new Thickness(8,3,8,3),Margin=new Thickness(0),FontSize=12,Focusable=false,IsEnabled=afterTable<text.Length};
                     readButton.Click+=(_,e)=>{jump(afterTable);e.Handled=true;};
                     target.Add(new BlockUIContainer(readButton){Margin=new Thickness(0,0,0,14)});

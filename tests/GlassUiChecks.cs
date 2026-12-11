@@ -57,7 +57,7 @@ static class GlassUiChecks
                         object Region(FrameworkElement element){var origin=element.TransformToAncestor(window).Transform(new Point());return new{X=origin.X,Y=origin.Y,Width=element.ActualWidth,Height=element.ActualHeight};}
                         File.WriteAllText("artifacts/stitch-layout-metrics.json",System.Text.Json.JsonSerializer.Serialize(new{Viewport=new{Width=window.ActualWidth,Height=window.ActualHeight},Card=Region(documentCard),Inspector=Region(Find<Border>("OriginalPanel")),Toolbar=Region(Find<DockPanel>("Header")),Footer=Region(Find<Border>("PlayerDock"))},new System.Text.Json.JsonSerializerOptions{WriteIndented=true}));
                         Console.WriteLine("PASS exported document width/padding, inspector width and 72 DIP footer; layout metrics recorded");
-                        if(!Find<Button>("ReadNavButton").IsVisible||!Find<Button>("HistoryNavButton").IsVisible)throw new Exception("Exported title navigation not visible");
+                        if(!Find<Button>("ReadNavButton").IsVisible||Find<Button>("HistoryNavButton").IsVisible)throw new Exception("Exported title navigation not visible or legacy history entry shown");
                         foreach(var font in new[]{StitchAssets.Body,StitchAssets.Heading,StitchAssets.Symbols}){
                             var typeface=new Typeface(font,FontStyles.Normal,FontWeights.Normal,FontStretches.Normal);
                             if(!typeface.TryGetGlyphTypeface(out var glyph)||!glyph.FontUri.ToString().Contains("Assets/Fonts",StringComparison.OrdinalIgnoreCase))throw new Exception("Stitch font fallback instead of packaged font: "+font.Source);
@@ -81,15 +81,11 @@ static class GlassUiChecks
                         var combo=Find<ComboBox>("Voice");combo.IsDropDownOpen=true;await Task.Delay(100);if(!combo.IsDropDownOpen||combo.Items.Count==0)throw new Exception("Glass voice dropdown failed");combo.IsDropDownOpen=false;
                         var picker=Find<VoicePicker>("Voice");
                         await Task.Delay(80);
-                        if(picker.SelectionContent is not Grid||picker.ProviderElement!=Find<ComboBox>("Engine")||picker.IsDropDownOpen)throw new Exception("Footer voice tile/provider composition incorrect");
-                        var providerPopup=(System.Windows.Controls.Primitives.Popup)picker.Template.FindName("PART_Popup",picker);
-                        if(!Descendants(providerPopup.Child).Contains(Find<ComboBox>("Engine")))throw new Exception("Engine selector not owned by voice popup content");
-                        picker.IsDropDownOpen=true;await Task.Delay(60);if(!Find<ComboBox>("Engine").IsVisible)throw new Exception("Voice popup does not expose engine selector");
-                        Find<ComboBox>("Engine").SelectedIndex=2;await Task.Delay(60);
+                        if(picker.SelectionContent is not Grid||picker.ProviderElement is not null||picker.IsDropDownOpen)throw new Exception("Footer voice tile composition incorrect");
                         var voiceTitle=(TextBlock)window.GetType().GetField("voiceTileTitle",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(window)!;
-                        if(picker.Items.Count<100||!voiceTitle.Text.StartsWith("Edge"))throw new Exception("Combined voice control does not switch engine/catalogue");
-                        picker.IsDropDownOpen=false;Find<ComboBox>("Engine").SelectedIndex=0;
-                        Console.WriteLine("PASS combined voice tile, engine selector inside popup and live catalogue/caption switching");
+                        if(picker.Items.Count<100||string.IsNullOrWhiteSpace(voiceTitle.Text)||Find<ComboBox>("Engine").IsVisible)throw new Exception("Edge-only catalogue or voice tile caption incorrect");
+                        picker.IsDropDownOpen=true;await Task.Delay(60);if(!picker.IsDropDownOpen||!Descendants(((System.Windows.Controls.Primitives.Popup)picker.Template.FindName("PART_Popup",picker)).Child).Any(x=>x is TreeView))throw new Exception("Voice popup category tree unavailable");picker.IsDropDownOpen=false;
+                        Console.WriteLine("PASS combined voice tile, Edge-only catalogue and live caption");
                         Find<Slider>("Rate").Value=1.13;if((Find<ComboBox>("RateChoice").SelectedItem as ComboBoxItem)?.Content?.ToString()!="1.13×")throw new Exception("Custom rate shows empty selector");
                         Find<ComboBox>("RateChoice").SelectedIndex=2;if(Find<Slider>("Rate").Value!=1.25)throw new Exception("Rate preset not applied");
                         checkpoint="advanced tuning";Call("ToggleTuning");await Task.Delay(60);if(!Find<Border>("TuningPanel").IsVisible)throw new Exception("Advanced controls unavailable");Call("ToggleTuning");
@@ -97,18 +93,8 @@ static class GlassUiChecks
                         if(((SolidColorBrush)window.FindResource("GlassBrush")).Color.A!=255)throw new Exception("Reduced transparency did not become opaque");Call("ToggleTransparency");
                         IEnumerable<DependencyObject> Descendants(DependencyObject root){for(int i=0;i<VisualTreeHelper.GetChildrenCount(root);i++){var child=VisualTreeHelper.GetChild(root,i);yield return child;foreach(var nested in Descendants(child))yield return nested;}}
                         checkpoint="debug window show";var debugWindow=new AudioDebugWindow(){Owner=window};debugWindow.Show();debugWindow.UpdateLayout();if(debugWindow.Content is not Border)throw new Exception("Debug window theme not applied");debugWindow.Close();
-                        checkpoint="embedded history render";Call("ShowHistory");await Task.Delay(100);var history=window.OwnedWindows.OfType<NativeHistoryWindow>().Single();
-                        var text=(TextBox)typeof(NativeHistoryWindow).GetField("text",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(history)!;
-                        var img=(Image)typeof(NativeHistoryWindow).GetField("image",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(history)!;
-                        Capture(window,"glass-history-light.png");
-                        var master=(Grid)typeof(NativeHistoryWindow).GetField("historyMasterDetail",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(history)!;
-                        var layoutTolerance=1/VisualTreeHelper.GetDpi(window).DpiScaleX;
-                        if(Math.Abs(master.ColumnDefinitions[1].ActualWidth-20)>layoutTolerance||Math.Abs(master.ColumnDefinitions[0].ActualWidth-(master.ActualWidth-40)/3)>layoutTolerance)throw new Exception($"History exported 4/8 columns not aligned: width={master.ActualWidth}, left={master.ColumnDefinitions[0].ActualWidth}, gap={master.ColumnDefinitions[1].ActualWidth}");
-                        var formatButton=Descendants(history.Page).OfType<Button>().Single(x=>x.ToolTip?.ToString()=="Markdown");formatButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                        var md=(FlowDocumentScrollViewer)typeof(NativeHistoryWindow).GetField("historyMarkdown",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(history)!;
-                        if(!md.IsVisible||text.IsVisible)throw new Exception("History Markdown preview did not switch");formatButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                        Console.WriteLine("PASS history source toolbar/master-detail proportions and Markdown/plain switching");
-                        if(history.IsVisible||!text.IsVisible||!img.IsVisible||text.ActualWidth<150||img.ActualHeight<20)throw new Exception("Embedded history text/original not visible");Call("BackToReading");history.Close();
+                        checkpoint="legacy history removed";if(window.GetType().GetMethod("ShowHistory",BindingFlags.Instance|BindingFlags.NonPublic) is not null||window.OwnedWindows.OfType<NativeHistoryWindow>().Any())throw new Exception("Legacy history surface still exposed");
+                        Console.WriteLine("PASS legacy history surface removed");
                         var settingsButton=(Button)window.GetType().GetField("settingsNav",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(window)!;
                         using var fakeReading=new CancellationTokenSource();
                         var readingField=window.GetType().GetField("reading",BindingFlags.Instance|BindingFlags.NonPublic)!;
@@ -116,16 +102,15 @@ static class GlassUiChecks
                         checkpoint="preferences navigation while reading";settingsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await Task.Delay(100);
                         var pageHost=(ContentControl)window.GetType().GetField("pageHost",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(window)!;
                         if(!pageHost.IsVisible||pageHost.Content is null||fakeReading.IsCancellationRequested)throw new Exception("Preferences blocked during reading or opening canceled playback");
-                        checkpoint="embedded model editor";
-                        var modelChoice=Descendants((DependencyObject)pageHost.Content).OfType<ComboBox>().Single(x=>x.IsEditable);modelChoice.ApplyTemplate();
-                        var modelEdit=modelChoice.Template.FindName("PART_EditableTextBox",modelChoice) as TextBox??throw new Exception("Model ID editable combo lost native editor");
-                        modelEdit.Text="ep-ui-test";if(modelChoice.Text!="ep-ui-test")throw new Exception("Embedded model ID editor binding broken");
+                        checkpoint="embedded settings sections";
+                        var settingsLabels=Descendants((DependencyObject)pageHost.Content).OfType<TextBlock>().Select(t=>t.Text).ToList();
+                        if(!settingsLabels.Any(t=>t.Contains("Edge"))||!settingsLabels.Any(t=>t.Contains("本机 OCR")))throw new Exception("Settings lost Edge/local OCR sections");
                         if(!WindowChrome.GetIsHitTestVisibleInChrome(settingsButton))throw new Exception("Preferences title button not hit-testable");
                         readingField.SetValue(window,null);
                         Call("BackToReading");settingsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await Task.Delay(100);
                         if(!pageHost.IsVisible)throw new Exception("Repeat preferences navigation failed");
-                        if(!Descendants((DependencyObject)pageHost.Content).OfType<Button>().Any(x=>x.ToolTip?.ToString()=="API 调试"))throw new Exception("Repeat preferences lost diagnostic actions");
-                        Console.WriteLine("PASS preferences click while reading, retained task, repeat navigation and caption input");
+                        if(!Descendants((DependencyObject)pageHost.Content).OfType<Button>().Any(x=>x.ToolTip?.ToString()=="导入阅读数据…"))throw new Exception("Repeat preferences lost diagnostic actions");
+                        Console.WriteLine("PASS preferences click while reading, retained task, repeat navigation and settings sections");
                         if(window.OwnedWindows.OfType<SettingsWindow>().Any(x=>x.IsVisible))throw new Exception("Settings opened new window");
                         Capture(window,"glass-settings-inline.png");Call("BackToReading");
                         Call("ToggleTheme");await Task.Delay(60);Capture(window,"glass-main-dark.png");Call("ToggleTheme");
@@ -161,7 +146,7 @@ static class GlassUiChecks
                         await (Task)paste.Invoke(window,new object[]{new DataObject(DataFormats.UnicodeText,"# 标题\n\n**重点**正文。")})!;
                         if(!Find<RichTextBox>("ReadingView").IsVisible||Find<TextBox>("Editor").IsVisible)throw new Exception("Markdown paste did not enter preview");
                         await (Task)paste.Invoke(window,new object[]{new DataObject(DataFormats.UnicodeText,"普通文本。")})!;
-                        if(!Find<TextBox>("Editor").IsVisible)throw new Exception("Plain paste not editable");
+                        if(!Find<TextBox>("Editor").Text.Contains("普通文本。")||!Find<RichTextBox>("ReadingView").IsVisible||Find<TextBox>("Editor").IsVisible)throw new Exception("Plain paste did not stay in the editable reading surface");
                         if(Find<Button>("CaretButton").IsVisible)throw new Exception("Caret button should be replaced by text context menu");
                         Console.WriteLine("PASS Markdown paste previews, plain paste edits, caret action moved to context menu");
                         Call("TogglePinned");if(!window.Topmost)throw new Exception("Pin did not enable topmost");
